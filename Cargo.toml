@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 dns-lookup = "4.0.2"
+etherparse = "0.21.0"
 socket2 = { version = "0.6.5", features = ["all"] }
 
 [lints.rust]

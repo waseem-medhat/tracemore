@@ -47,7 +47,7 @@ fn main() -> anyhow::Result<()> {
     let mut probe = Probe::new(target_addr).context("couldn't create probe")?;
 
     for ttl in 1..=args.max_hops {
-        match probe.send(ttl).context("probe error")? {
+        match probe.run(ttl).context("probe error")? {
             ProbeOutcome::Ttl(recv_hostname, recv_ip, elapsed) => {
                 println!("{ttl:>2} {recv_hostname} ({recv_ip}) {elapsed:.3?}");
             }

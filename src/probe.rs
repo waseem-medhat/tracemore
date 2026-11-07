@@ -4,9 +4,10 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
 use socket2::{Domain, Protocol, Socket, Type};
 
-const DEFAULT_PACKET: &str = "tracemore trace route";
+const SND_DATA: &str = "tracemore trace route";
 
 pub enum ProbeOutcome {
     Ttl(String, IpAddr, Duration),
@@ -15,23 +16,24 @@ pub enum ProbeOutcome {
 }
 
 pub struct Probe {
-    /// Target address.
+    /// Target address
     target: SocketAddr,
 
-    /// Socket to send the probe's UDP message through.
+    /// Socket to send the probe's UDP message through
     snd_socket: UdpSocket,
 
-    /// Socket to receive ICMP TTL messages.
+    /// Socket to receive ICMP TTL messages
     ///
     /// The reason behind using a `UdpSocket` is to avoid unsafe code since the recv method on
-    /// `socket2`'s ICMP socket needs a `MaybeUninit<u8>`
+    /// `socket2`'s ICMP socket needs a `MaybeUninit<u8>`.
     ttl_socket: UdpSocket,
 
-    /// Buffer for ICMP messages received.
+    /// Buffer for ICMP messages received
     response_buf: [u8; 1024],
 }
 
 impl Probe {
+    /// Creates a new probe that targets the given address.
     pub fn new(target: SocketAddr) -> anyhow::Result<Self> {
         let udp_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
             .context("couldn't create udp socket")?;
@@ -48,15 +50,17 @@ impl Probe {
         })
     }
 
-    pub fn send(&mut self, ttl: u32) -> anyhow::Result<ProbeOutcome> {
+    /// Runs the probe using the given TTL.
+    pub fn run(&mut self, ttl: u32) -> anyhow::Result<ProbeOutcome> {
         self.snd_socket.set_ttl(ttl).context("couldn't set ttl")?;
 
         let start_time = time::Instant::now();
+
         self.snd_socket
-            .send_to(DEFAULT_PACKET.as_bytes(), self.target)
+            .send_to(SND_DATA.as_bytes(), self.target)
             .context("couldn't send udp packet")?;
 
-        let Ok((_len, recv_addr)) = self.ttl_socket.recv_from(&mut self.response_buf) else {
+        let Ok((len, recv_addr)) = self.ttl_socket.recv_from(&mut self.response_buf) else {
             return Ok(ProbeOutcome::NoResponse);
         };
 
@@ -66,8 +70,15 @@ impl Probe {
 
         let elapsed = start_time.elapsed();
 
-        // TODO: more robust?
-        let got_ttl = self.response_buf[20] == 11 && self.response_buf[21] == 0;
+        let icmp_type = self
+            .parse_icmp_packet(len)
+            .context("couldn't parse icmp packet")?
+            .icmp_type();
+        let got_ttl = matches!(
+            icmp_type,
+            Icmpv4Type::TimeExceeded(TimeExceededCode::TtlExceededInTransit)
+        );
+
         let found_destination = recv_addr.ip() == self.target.ip();
 
         if found_destination {
@@ -85,5 +96,24 @@ impl Probe {
                 self.response_buf[21]
             )
         }
+    }
+
+    /// Parses the received ICMP message from the buffer.
+    fn parse_icmp_packet(&mut self, len: usize) -> anyhow::Result<Icmpv4Slice<'_>> {
+        // In macOS, the len field in the IP packet header is in host byte order (little endian).
+        // So, make it network byte order before parsing.
+        #[cfg(target_os = "macos")]
+        {
+            let len_u16: u16 = len.try_into().context("response len is not a u16")?;
+            self.response_buf[2..4].copy_from_slice(&len_u16.to_be_bytes());
+        }
+
+        let resp_sliced =
+            SlicedPacket::from_ip(&self.response_buf[..len]).context("couldn't parse response")?;
+        let Some(TransportSlice::Icmpv4(icmp_packet)) = resp_sliced.transport else {
+            bail!("expected an icmpv4 packet");
+        };
+
+        Ok(icmp_packet)
     }
 }
