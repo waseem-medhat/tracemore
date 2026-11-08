@@ -1,4 +1,5 @@
 //! Tracemore's entry point
+mod asn_lookup;
 mod probe;
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -60,11 +61,13 @@ fn main() -> anyhow::Result<()> {
                 print!("   ");
             }
             match outcome? {
-                ProbeOutcome::Ttl(recv_hostname, recv_ip, elapsed) => {
-                    println!("{recv_hostname} ({recv_ip}) {elapsed:.3?}");
+                ProbeOutcome::Ttl(hop) => {
+                    println!("{} ({}) {:.3?}", hop.hostname, hop.ip, hop.duration);
+                    println!("   {}", hop.asn_info);
                 }
-                ProbeOutcome::FoundDestination(recv_hostname, recv_ip, elapsed) => {
-                    println!("{recv_hostname} ({recv_ip}) {elapsed:.3?}");
+                ProbeOutcome::FoundDestination(hop) => {
+                    println!("{} ({}) {:.3?}", hop.hostname, hop.ip, hop.duration);
+                    println!("   {}", hop.asn_info);
                     return Ok(());
                 }
                 ProbeOutcome::NoResponse => println!("*"),

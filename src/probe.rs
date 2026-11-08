@@ -7,12 +7,21 @@ use anyhow::{Context, bail};
 use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
 use socket2::{Domain, Protocol, Socket, Type};
 
+use crate::asn_lookup;
+
 const SND_DATA: &str = "tracemore trace route";
 
 pub enum ProbeOutcome {
-    Ttl(String, IpAddr, Duration),
-    FoundDestination(String, IpAddr, Duration),
+    Ttl(Hop),
+    FoundDestination(Hop),
     NoResponse,
+}
+
+pub struct Hop {
+    pub hostname: String,
+    pub ip: IpAddr,
+    pub duration: Duration,
+    pub asn_info: String,
 }
 
 pub struct Probe {
@@ -60,14 +69,17 @@ impl Probe {
 
         for _ in 0..n_queries {
             let outcome = self.probe_once();
-            match outcome {
-                Ok(ProbeOutcome::FoundDestination(_, _, _)) => {
+            match &outcome {
+                Ok(ProbeOutcome::FoundDestination(_)) => {
                     outcomes.push(outcome);
                     return Ok(outcomes);
                 }
-                Ok(ProbeOutcome::Ttl(_, ip, _)) => {
+                Ok(ProbeOutcome::Ttl(hop)) => {
                     let already_exists = outcomes.iter().any(|o| {
-                        matches!(o, Ok(ProbeOutcome::Ttl(_, existing_ip, _)) if *existing_ip == ip)
+                        matches!(
+                            o,
+                            Ok(ProbeOutcome::Ttl(previos_hop)) if previos_hop.ip == hop.ip
+                        )
                     });
                     if !already_exists {
                         outcomes.push(outcome);
@@ -108,15 +120,20 @@ impl Probe {
         );
 
         let found_destination = recv_addr.ip() == self.target.ip();
+        let asn_info =
+            asn_lookup::lookup(recv_addr.ip()).unwrap_or(String::from("[No ASN info]\n"));
+
+        let hop = Hop {
+            hostname: recv_hostname,
+            ip: recv_addr.ip(),
+            duration: elapsed,
+            asn_info,
+        };
 
         if found_destination {
-            Ok(ProbeOutcome::FoundDestination(
-                recv_hostname,
-                recv_addr.ip(),
-                elapsed,
-            ))
+            Ok(ProbeOutcome::FoundDestination(hop))
         } else if got_ttl {
-            Ok(ProbeOutcome::Ttl(recv_hostname, recv_addr.ip(), elapsed))
+            Ok(ProbeOutcome::Ttl(hop))
         } else {
             bail!(
                 "unexpected non-time exceeded message, type: {}, code: {}",
