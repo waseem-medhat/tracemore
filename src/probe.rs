@@ -50,10 +50,38 @@ impl Probe {
         })
     }
 
-    /// Runs the probe using the given TTL.
-    pub fn run(&mut self, ttl: u32) -> anyhow::Result<ProbeOutcome> {
+    pub fn run(
+        &mut self,
+        ttl: u32,
+        n_queries: u8,
+    ) -> anyhow::Result<Vec<anyhow::Result<ProbeOutcome>>> {
         self.snd_socket.set_ttl(ttl).context("couldn't set ttl")?;
+        let mut outcomes = Vec::with_capacity(n_queries as usize);
 
+        for _ in 0..n_queries {
+            let outcome = self.probe_once();
+            match outcome {
+                Ok(ProbeOutcome::FoundDestination(_, _, _)) => {
+                    outcomes.push(outcome);
+                    return Ok(outcomes);
+                }
+                Ok(ProbeOutcome::Ttl(_, ip, _)) => {
+                    let already_exists = outcomes.iter().any(|o| {
+                        matches!(o, Ok(ProbeOutcome::Ttl(_, existing_ip, _)) if *existing_ip == ip)
+                    });
+                    if !already_exists {
+                        outcomes.push(outcome);
+                    }
+                }
+                _ => outcomes.push(outcome),
+            }
+        }
+
+        Ok(outcomes)
+    }
+
+    /// Runs the probe using the given TTL.
+    pub fn probe_once(&mut self) -> anyhow::Result<ProbeOutcome> {
         let start_time = time::Instant::now();
 
         self.snd_socket

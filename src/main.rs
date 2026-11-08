@@ -10,10 +10,16 @@ use crate::probe::{Probe, ProbeOutcome};
 
 #[derive(Parser)]
 struct Args {
+    /// Target hostname or IP
     host: String,
 
+    /// Max TTL (number of hops) for outgoing packets
     #[arg(short, long, default_value_t = 64)]
     max_hops: u32,
+
+    /// Number of queries to try per TTL
+    #[arg(short, long, default_value_t = 3)]
+    n_queries: u8,
 }
 
 const PORT: u16 = 33434;
@@ -47,15 +53,22 @@ fn main() -> anyhow::Result<()> {
     let mut probe = Probe::new(target_addr).context("couldn't create probe")?;
 
     for ttl in 1..=args.max_hops {
-        match probe.run(ttl).context("probe error")? {
-            ProbeOutcome::Ttl(recv_hostname, recv_ip, elapsed) => {
-                println!("{ttl:>2} {recv_hostname} ({recv_ip}) {elapsed:.3?}");
+        print!("{ttl:>2} ");
+        let outcomes = probe.run(ttl, args.n_queries).context("probe error")?;
+        for (i, outcome) in outcomes.into_iter().enumerate() {
+            if i != 0 {
+                print!("   ");
             }
-            ProbeOutcome::FoundDestination(recv_hostname, recv_ip, elapsed) => {
-                println!("{ttl:>2} {recv_hostname} ({recv_ip}) {elapsed:.3?}");
-                break;
+            match outcome? {
+                ProbeOutcome::Ttl(recv_hostname, recv_ip, elapsed) => {
+                    println!("{recv_hostname} ({recv_ip}) {elapsed:.3?}");
+                }
+                ProbeOutcome::FoundDestination(recv_hostname, recv_ip, elapsed) => {
+                    println!("{recv_hostname} ({recv_ip}) {elapsed:.3?}");
+                    return Ok(());
+                }
+                ProbeOutcome::NoResponse => println!("*"),
             }
-            ProbeOutcome::NoResponse => println!("{ttl:>2} * * *"),
         }
     }
 
