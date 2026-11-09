@@ -1,5 +1,6 @@
 //! Tracemore's entry point
-mod asn_lookup;
+mod asn;
+mod print;
 mod probe;
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -54,20 +55,15 @@ fn main() -> anyhow::Result<()> {
     let mut probe = Probe::new(target_addr).context("couldn't create probe")?;
 
     for ttl in 1..=args.max_hops {
-        print!("{ttl:>2} ");
+        println!("\nTTL: {ttl}");
         let outcomes = probe.run(ttl, args.n_queries).context("probe error")?;
-        for (i, outcome) in outcomes.into_iter().enumerate() {
-            if i != 0 {
-                print!("   ");
-            }
+        for outcome in outcomes {
             match outcome? {
                 ProbeOutcome::Ttl(hop) => {
-                    println!("{} ({}) {:.3?}", hop.hostname, hop.ip, hop.duration);
-                    println!("   {}", hop.asn_info);
+                    let _ = print::hop(&hop);
                 }
                 ProbeOutcome::FoundDestination(hop) => {
-                    println!("{} ({}) {:.3?}", hop.hostname, hop.ip, hop.duration);
-                    println!("   {}", hop.asn_info);
+                    let _ = print::hop(&hop);
                     return Ok(());
                 }
                 ProbeOutcome::NoResponse => println!("*"),

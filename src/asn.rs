@@ -14,6 +14,9 @@ pub fn lookup(ip: IpAddr) -> Option<String> {
     stream.write_all(message.as_bytes()).ok()?;
     stream.read_to_string(&mut response_str).ok()?;
 
+    let end = response_str.trim().len();
+    response_str.truncate(end);
+
     if response_str.contains("NA") {
         None
     } else {

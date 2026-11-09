@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
 use socket2::{Domain, Protocol, Socket, Type};
 
-use crate::asn_lookup;
+use crate::asn;
 
 const SND_DATA: &str = "tracemore trace route";
 
@@ -21,7 +21,7 @@ pub struct Hop {
     pub hostname: String,
     pub ip: IpAddr,
     pub duration: Duration,
-    pub asn_info: String,
+    pub asn_info: Option<String>,
 }
 
 pub struct Probe {
@@ -120,8 +120,7 @@ impl Probe {
         );
 
         let found_destination = recv_addr.ip() == self.target.ip();
-        let asn_info =
-            asn_lookup::lookup(recv_addr.ip()).unwrap_or(String::from("[No ASN info]\n"));
+        let asn_info = asn::lookup(recv_addr.ip());
 
         let hop = Hop {
             hostname: recv_hostname,
@@ -135,11 +134,7 @@ impl Probe {
         } else if got_ttl {
             Ok(ProbeOutcome::Ttl(hop))
         } else {
-            bail!(
-                "unexpected non-time exceeded message, type: {}, code: {}",
-                self.response_buf[20],
-                self.response_buf[21]
-            )
+            bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }
     }
 
