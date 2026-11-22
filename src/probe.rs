@@ -112,8 +112,10 @@ impl Tracer {
 
         let elapsed = start_time.elapsed();
 
-        let icmp_type = self
-            .parse_icmp_packet(len)
+        flip_len_field(&mut self.response_buf, len)
+            .context("couldn't flip the len field in response buf")?;
+
+        let icmp_type = parse_icmp_packet(&mut self.response_buf, len)
             .context("couldn't parse icmp packet")?
             .icmp_type();
         let got_ttl = matches!(
@@ -139,23 +141,26 @@ impl Tracer {
             bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }
     }
+}
 
-    /// Parses the received ICMP message from the buffer.
-    fn parse_icmp_packet(&mut self, len: usize) -> anyhow::Result<Icmpv4Slice<'_>> {
-        // In macOS, the len field in the IP packet header is in host byte order (little endian).
-        // So, make it network byte order before parsing.
-        #[cfg(target_os = "macos")]
-        {
-            let len_u16: u16 = len.try_into().context("response len is not a u16")?;
-            self.response_buf[2..4].copy_from_slice(&len_u16.to_be_bytes());
-        }
+/// Parses the received ICMP message from the buffer.
+fn parse_icmp_packet(buf: &mut [u8], len: usize) -> anyhow::Result<Icmpv4Slice<'_>> {
+    let resp_sliced = SlicedPacket::from_ip(&buf[..len]).context("couldn't parse response")?;
+    let Some(TransportSlice::Icmpv4(icmp_packet)) = resp_sliced.transport else {
+        bail!("expected an icmpv4 packet");
+    };
+    Ok(icmp_packet)
+}
 
-        let resp_sliced =
-            SlicedPacket::from_ip(&self.response_buf[..len]).context("couldn't parse response")?;
-        let Some(TransportSlice::Icmpv4(icmp_packet)) = resp_sliced.transport else {
-            bail!("expected an icmpv4 packet");
-        };
-
-        Ok(icmp_packet)
+// Flips the length field in an ICMP packet buffer if on macOS. No-op in other OSs.
+//
+// In macOS, the len field in the IP packet header is in host byte order (little endian).
+// So, make it network byte order before parsing.
+fn flip_len_field(buf: &mut [u8], len: usize) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let len_u16: u16 = len.try_into().context("response len is not a u16")?;
+        buf[2..4].copy_from_slice(&len_u16.to_be_bytes());
     }
+    Ok(())
 }
