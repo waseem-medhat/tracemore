@@ -24,7 +24,8 @@ pub struct Hop {
     pub asn_info: Option<String>,
 }
 
-pub struct Probe {
+/// Core struct for probing
+pub struct Tracer {
     /// Target address
     target: SocketAddr,
 
@@ -41,14 +42,14 @@ pub struct Probe {
     response_buf: [u8; 1024],
 }
 
-impl Probe {
+impl Tracer {
     /// Creates a new probe that targets the given address.
     pub fn new(target: SocketAddr) -> anyhow::Result<Self> {
         let udp_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
             .context("couldn't create udp socket")?;
 
         let icmp_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4))
-            .context("couldn't bind icmp socket")?;
+            .context("couldn't create icmp socket")?;
         icmp_socket.set_read_timeout(Some(Duration::from_secs(5)))?;
 
         Ok(Self {
@@ -59,12 +60,13 @@ impl Probe {
         })
     }
 
-    pub fn run(
-        &mut self,
-        ttl: u32,
-        n_queries: u8,
-    ) -> anyhow::Result<Vec<anyhow::Result<ProbeOutcome>>> {
-        self.snd_socket.set_ttl(ttl).context("couldn't set ttl")?;
+    /// Configure the TTL for probes sent by the tracer.
+    pub fn set_ttl(&mut self, ttl: u32) -> anyhow::Result<()> {
+        self.snd_socket.set_ttl(ttl).context("couldn't set ttl")
+    }
+
+    /// Probes the target N times.
+    pub fn probe(&mut self, n_queries: u8) -> Vec<anyhow::Result<ProbeOutcome>> {
         let mut outcomes = Vec::with_capacity(n_queries as usize);
 
         for _ in 0..n_queries {
@@ -72,7 +74,7 @@ impl Probe {
             match &outcome {
                 Ok(ProbeOutcome::FoundDestination(_)) => {
                     outcomes.push(outcome);
-                    return Ok(outcomes);
+                    return outcomes;
                 }
                 Ok(ProbeOutcome::Ttl(hop)) => {
                     let already_exists = outcomes.iter().any(|o| {
@@ -89,11 +91,11 @@ impl Probe {
             }
         }
 
-        Ok(outcomes)
+        outcomes
     }
 
-    /// Runs the probe using the given TTL.
-    pub fn probe_once(&mut self) -> anyhow::Result<ProbeOutcome> {
+    /// Probes the target once.
+    fn probe_once(&mut self) -> anyhow::Result<ProbeOutcome> {
         let start_time = time::Instant::now();
 
         self.snd_socket

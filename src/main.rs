@@ -8,7 +8,7 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use anyhow::{Context, bail};
 use clap::Parser;
 
-use crate::probe::{Probe, ProbeOutcome};
+use crate::probe::{ProbeOutcome, Tracer};
 
 #[derive(Parser)]
 struct Args {
@@ -52,12 +52,12 @@ fn main() -> anyhow::Result<()> {
         args.max_hops,
     );
 
-    let mut probe = Probe::new(target_addr).context("couldn't create probe")?;
+    let mut tracer = Tracer::new(target_addr).context("couldn't initialize tracer")?;
 
     for ttl in 1..=args.max_hops {
         println!("\nTTL: {ttl}");
-        let outcomes = probe.run(ttl, args.n_queries).context("probe error")?;
-        for outcome in outcomes {
+        tracer.set_ttl(ttl).context("couldn't set ttl")?;
+        for outcome in tracer.probe(args.n_queries) {
             match outcome? {
                 ProbeOutcome::Ttl(hop) => {
                     let _ = print::hop(&hop);
