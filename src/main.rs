@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<()> {
     let mut tracer = Tracer::new(target_addr).context("couldn't initialize tracer")?;
 
     for ttl in 1..=args.max_hops {
-        println!("\nTTL: {ttl}");
+        print::ttl(ttl)?;
         tracer.set_ttl(ttl).context("couldn't set ttl")?;
         for outcome in tracer.probe(args.n_queries) {
             match outcome? {
