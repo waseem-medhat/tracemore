@@ -8,7 +8,7 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use anyhow::{Context, bail};
 use clap::Parser;
 
-use crate::probe::{ProbeOutcome, Tracer};
+use crate::probe::Tracer;
 
 #[derive(Parser)]
 struct Args {
@@ -22,6 +22,10 @@ struct Args {
     /// Number of queries to try per TTL
     #[arg(short, long, default_value_t = 3)]
     n_queries: u8,
+
+    /// Skip ASN info lookup
+    #[arg(long, default_value_t = true)]
+    skip_asn: bool,
 }
 
 const PORT: u16 = 33434;
@@ -57,16 +61,16 @@ fn main() -> anyhow::Result<()> {
     for ttl in 1..=args.max_hops {
         print::ttl(ttl)?;
         tracer.set_ttl(ttl).context("couldn't set ttl")?;
-        for outcome in tracer.probe(args.n_queries) {
-            match outcome? {
-                ProbeOutcome::Ttl(hop) => {
-                    let _ = print::hop(&hop);
-                }
-                ProbeOutcome::FoundDestination(hop) => {
-                    let _ = print::hop(&hop);
-                    return Ok(());
-                }
-                ProbeOutcome::NoResponse => println!("*"),
+        let outcome = tracer.probe(args.n_queries, args.skip_asn);
+
+        if outcome.hosts.is_empty() {
+            print::no_response()?;
+        }
+
+        for (ip, host) in outcome.hosts {
+            print::host(&ip, &host, args.skip_asn)?;
+            if outcome.found_destination {
+                return Ok(());
             }
         }
     }

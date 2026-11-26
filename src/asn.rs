@@ -6,7 +6,7 @@ use std::{
 const HOST: &str = "whois.cymru.com";
 
 /// Looks up ASN info using Team Cymru's WHOIS server.
-pub fn lookup(ip: IpAddr) -> Option<String> {
+pub fn lookup(ip: &IpAddr) -> Option<String> {
     let message = format!(" -f -c -x {ip}\r\n");
     let mut stream = TcpStream::connect((HOST, 43)).ok()?;
     let mut response_str = String::new();

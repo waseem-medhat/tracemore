@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::{IpAddr, SocketAddr, UdpSocket},
     time::{self, Duration},
 };
@@ -11,17 +12,25 @@ use crate::asn;
 
 const SND_DATA: &str = "tracemore trace route";
 
-pub enum ProbeOutcome {
-    Ttl(Hop),
-    FoundDestination(Hop),
-    NoResponse,
+/// Outcome of a probe - multiple queries with a single TTL
+#[derive(Default)]
+pub struct Outcome {
+    pub hosts: HashMap<IpAddr, HostInfo>,
+    pub found_destination: bool,
 }
 
-pub struct Hop {
+#[derive(Default)]
+pub struct HostInfo {
     pub hostname: String,
-    pub ip: IpAddr,
-    pub duration: Duration,
+    pub durations: Vec<Duration>,
     pub asn_info: Option<String>,
+}
+
+/// Outcome of a single probe
+enum ProbeOnceOutcome {
+    Ttl((IpAddr, Duration)),
+    FoundDestination((IpAddr, Duration)),
+    NoResponse,
 }
 
 /// Core struct for probing
@@ -66,36 +75,29 @@ impl Tracer {
     }
 
     /// Probes the target N times.
-    pub fn probe(&mut self, n_queries: u8) -> Vec<anyhow::Result<ProbeOutcome>> {
-        let mut outcomes = Vec::with_capacity(n_queries as usize);
+    pub fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
+        let mut outcome = Outcome::default();
 
         for _ in 0..n_queries {
-            let outcome = self.probe_once();
-            match &outcome {
-                Ok(ProbeOutcome::FoundDestination(_)) => {
-                    outcomes.push(outcome);
-                    return outcomes;
+            let probe_once_outcome = self.probe_once();
+            match &probe_once_outcome {
+                Ok(ProbeOnceOutcome::FoundDestination((ip, duration))) => {
+                    add_hop(&mut outcome.hosts, ip, duration, skip_asn);
+                    outcome.found_destination = true;
+                    return outcome;
                 }
-                Ok(ProbeOutcome::Ttl(hop)) => {
-                    let already_exists = outcomes.iter().any(|o| {
-                        matches!(
-                            o,
-                            Ok(ProbeOutcome::Ttl(previos_hop)) if previos_hop.ip == hop.ip
-                        )
-                    });
-                    if !already_exists {
-                        outcomes.push(outcome);
-                    }
+                Ok(ProbeOnceOutcome::Ttl((ip, duration))) => {
+                    add_hop(&mut outcome.hosts, ip, duration, skip_asn);
                 }
-                _ => outcomes.push(outcome),
+                _ => {}
             }
         }
 
-        outcomes
+        outcome
     }
 
     /// Probes the target once.
-    fn probe_once(&mut self) -> anyhow::Result<ProbeOutcome> {
+    fn probe_once(&mut self) -> anyhow::Result<ProbeOnceOutcome> {
         let start_time = time::Instant::now();
 
         self.snd_socket
@@ -103,17 +105,10 @@ impl Tracer {
             .context("couldn't send udp packet")?;
 
         let Ok((len, recv_addr)) = self.ttl_socket.recv_from(&mut self.response_buf) else {
-            return Ok(ProbeOutcome::NoResponse);
+            return Ok(ProbeOnceOutcome::NoResponse);
         };
 
-        let recv_hostname = dns_lookup::lookup_addr(&recv_addr.ip())
-            .context("couldn't get hostname")
-            .unwrap_or(recv_addr.ip().to_string());
-
-        let elapsed = start_time.elapsed();
-
-        flip_len_field(&mut self.response_buf, len)
-            .context("couldn't flip the len field in response buf")?;
+        let duration = start_time.elapsed();
 
         let icmp_type = parse_icmp_packet(&mut self.response_buf, len)
             .context("couldn't parse icmp packet")?
@@ -123,28 +118,42 @@ impl Tracer {
             Icmpv4Type::TimeExceeded(TimeExceededCode::TtlExceededInTransit)
         );
 
-        let found_destination = recv_addr.ip() == self.target.ip();
-        let asn_info = asn::lookup(recv_addr.ip());
-
-        let hop = Hop {
-            hostname: recv_hostname,
-            ip: recv_addr.ip(),
-            duration: elapsed,
-            asn_info,
-        };
+        let recv_ip = recv_addr.ip();
+        let found_destination = recv_ip == self.target.ip();
 
         if found_destination {
-            Ok(ProbeOutcome::FoundDestination(hop))
+            Ok(ProbeOnceOutcome::FoundDestination((recv_ip, duration)))
         } else if got_ttl {
-            Ok(ProbeOutcome::Ttl(hop))
+            Ok(ProbeOnceOutcome::Ttl((recv_ip, duration)))
         } else {
             bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }
     }
 }
 
+/// Adds a hop info to the hosts hashmap, looking up its hostname and ASN info if it's a new entry
+/// in the hashmap.
+fn add_hop(
+    hosts: &mut HashMap<IpAddr, HostInfo>,
+    ip: &IpAddr,
+    duration: &Duration,
+    skip_asn: bool,
+) {
+    let host = hosts.entry(*ip).or_insert_with(|| {
+        let hostname = dns_lookup::lookup_addr(ip).unwrap_or(ip.to_string());
+        let asn_info = if skip_asn { None } else { asn::lookup(ip) };
+        HostInfo {
+            hostname,
+            asn_info,
+            durations: vec![],
+        }
+    });
+    host.durations.push(*duration);
+}
+
 /// Parses the received ICMP message from the buffer.
 fn parse_icmp_packet(buf: &mut [u8], len: usize) -> anyhow::Result<Icmpv4Slice<'_>> {
+    flip_len_field(buf, len).context("couldn't flip the len field in response buf")?;
     let resp_sliced = SlicedPacket::from_ip(&buf[..len]).context("couldn't parse response")?;
     let Some(TransportSlice::Icmpv4(icmp_packet)) = resp_sliced.transport else {
         bail!("expected an icmpv4 packet");
