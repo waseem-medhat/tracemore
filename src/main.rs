@@ -24,13 +24,14 @@ struct Args {
     n_queries: u8,
 
     /// Skip ASN info lookup
-    #[arg(long, default_value_t = true)]
+    #[arg(long, default_value_t = false)]
     skip_asn: bool,
 }
 
 const PORT: u16 = 33434;
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let target_addrs: Vec<SocketAddr> = (args.host.as_str(), PORT)
         .to_socket_addrs()
@@ -61,7 +62,7 @@ fn main() -> anyhow::Result<()> {
     for ttl in 1..=args.max_hops {
         print::ttl(ttl)?;
         tracer.set_ttl(ttl).context("couldn't set ttl")?;
-        let outcome = tracer.probe(args.n_queries, args.skip_asn);
+        let outcome = tracer.probe(args.n_queries, args.skip_asn).await;
 
         if outcome.hosts.is_empty() {
             print::no_response()?;

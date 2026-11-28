@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     net::{IpAddr, SocketAddr, UdpSocket},
     time::{self, Duration},
 };
@@ -75,19 +75,19 @@ impl Tracer {
     }
 
     /// Probes the target N times.
-    pub fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
+    pub async fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
         let mut outcome = Outcome::default();
 
         for _ in 0..n_queries {
             let probe_once_outcome = self.probe_once();
             match &probe_once_outcome {
                 Ok(ProbeOnceOutcome::FoundDestination((ip, duration))) => {
-                    add_hop(&mut outcome.hosts, ip, duration, skip_asn);
+                    add_hop(&mut outcome.hosts, ip, duration, skip_asn).await;
                     outcome.found_destination = true;
                     return outcome;
                 }
                 Ok(ProbeOnceOutcome::Ttl((ip, duration))) => {
-                    add_hop(&mut outcome.hosts, ip, duration, skip_asn);
+                    add_hop(&mut outcome.hosts, ip, duration, skip_asn).await;
                 }
                 _ => {}
             }
@@ -133,21 +133,28 @@ impl Tracer {
 
 /// Adds a hop info to the hosts hashmap, looking up its hostname and ASN info if it's a new entry
 /// in the hashmap.
-fn add_hop(
+async fn add_hop(
     hosts: &mut HashMap<IpAddr, HostInfo>,
     ip: &IpAddr,
     duration: &Duration,
     skip_asn: bool,
 ) {
-    let host = hosts.entry(*ip).or_insert_with(|| {
-        let hostname = dns_lookup::lookup_addr(ip).unwrap_or(ip.to_string());
-        let asn_info = if skip_asn { None } else { asn::lookup(ip) };
-        HostInfo {
-            hostname,
-            asn_info,
-            durations: vec![],
+    let host = match hosts.entry(*ip) {
+        Entry::Occupied(e) => e.into_mut(),
+        Entry::Vacant(e) => {
+            let hostname = dns_lookup::lookup_addr(ip).unwrap_or(ip.to_string());
+            let asn_info = if skip_asn {
+                None
+            } else {
+                asn::lookup_dns(ip).await
+            };
+            e.insert(HostInfo {
+                hostname,
+                asn_info,
+                durations: vec![],
+            })
         }
-    });
+    };
     host.durations.push(*duration);
 }
 
