@@ -5,6 +5,8 @@ use hickory_resolver::{
     proto::rr::RData,
 };
 
+use crate::print;
+
 const HOST: &str = "origin.asn.cymru.com";
 
 /// Looks up ASN info using Team Cymru's DNS service.
@@ -24,7 +26,9 @@ pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
     let lookup = resolver.txt_lookup(&lookup_name).await;
     match lookup {
         Err(NetError::Dns(DnsError::NoRecordsFound(_))) => return None,
-        Err(e) => eprintln!("asn lookup error {e}"),
+        Err(e) => {
+            let _ = print::error(&format!("ASN lookup error: {e}"));
+        }
         Ok(l) => {
             for answer in l.answers() {
                 if let RData::TXT(txt_rec) = &answer.data {

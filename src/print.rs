@@ -7,15 +7,6 @@ use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
 
 use crate::probe::HostInfo;
 
-/// Prints a no-response message.
-pub fn no_response() -> io::Result<()> {
-    let mut stdout = StandardStream::stdout(ColorChoice::Always);
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
-    writeln!(&mut stdout, "[No response]")?;
-    stdout.set_color(ColorSpec::new().set_reset(true))?;
-    Ok(())
-}
-
 /// Prints a host's info from a multi-query probe.
 pub fn host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
@@ -28,7 +19,7 @@ pub fn host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
 
-    writeln!(&mut stdout, "{} ({}) {}", info.hostname, ip, durations_fmt)?;
+    writeln!(&mut stdout, "{} ({ip}) {durations_fmt}", info.hostname)?;
     if !skip_asn {
         if let Some(asn_info) = &info.asn_info {
             stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)))?;
@@ -42,11 +33,33 @@ pub fn host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Prints a host's info from a multi-query probe in "classic" mode, i.e., matching the original
+/// `traceroute` tool.
+pub fn host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
+    let durations_fmt = info
+        .durations
+        .iter()
+        .map(|d| format!("{d:.1?}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    println!("{ttl:>2} {} ({ip}) {durations_fmt}", info.hostname);
+}
+
 /// Prints TTL number.
 pub fn ttl(ttl: u32) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     stdout.set_color(ColorSpec::new().set_fg(Some(Color::Blue)))?;
     writeln!(&mut stdout, "\nTTL = {ttl}")?;
     stdout.set_color(ColorSpec::new().set_reset(true))?;
+    Ok(())
+}
+
+/// Prints a no-response message.
+pub fn error(msg: &str) -> io::Result<()> {
+    let mut stderr = StandardStream::stderr(ColorChoice::Always);
+    stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
+    writeln!(&mut stderr, "{msg}")?;
+    stderr.set_color(ColorSpec::new().set_reset(true))?;
     Ok(())
 }

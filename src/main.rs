@@ -26,6 +26,10 @@ struct Args {
     /// Skip ASN info lookup
     #[arg(long, default_value_t = false)]
     skip_asn: bool,
+
+    /// Classic mode, i.e., match the original `traceroute` tool output and disable ASN lookup
+    #[arg(long, default_value_t = false)]
+    classic: bool,
 }
 
 const PORT: u16 = 33434;
@@ -59,17 +63,26 @@ async fn main() -> anyhow::Result<()> {
 
     let mut tracer = Tracer::new(target_addr).context("couldn't initialize tracer")?;
 
+    let skip_asn = args.classic || args.skip_asn;
+
     for ttl in 1..=args.max_hops {
-        print::ttl(ttl)?;
+        if !args.classic {
+            print::ttl(ttl)?;
+        }
+
         tracer.set_ttl(ttl).context("couldn't set ttl")?;
-        let outcome = tracer.probe(args.n_queries, args.skip_asn).await;
+        let outcome = tracer.probe(args.n_queries, skip_asn).await;
 
         if outcome.hosts.is_empty() {
-            print::no_response()?;
+            print::error(&format!("{ttl:>2} [no response]"))?;
         }
 
         for (ip, host) in outcome.hosts {
-            print::host(&ip, &host, args.skip_asn)?;
+            if args.classic {
+                print::host_classic(ttl, &ip, &host);
+            } else {
+                print::host(&ip, &host, args.skip_asn)?;
+            }
             if outcome.found_destination {
                 return Ok(());
             }
