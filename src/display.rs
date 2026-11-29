@@ -1,3 +1,4 @@
+//! Printing and TUI display utilities
 use std::{
     io::{self, Write},
     net::IpAddr,
@@ -8,7 +9,7 @@ use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
 use crate::probe::HostInfo;
 
 /// Prints a host's info from a multi-query probe.
-pub fn host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
+pub fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     stdout.set_color(ColorSpec::new().set_bold(true))?;
 
@@ -35,7 +36,7 @@ pub fn host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
 
 /// Prints a host's info from a multi-query probe in "classic" mode, i.e., matching the original
 /// `traceroute` tool.
-pub fn host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
+pub fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
     let durations_fmt = info
         .durations
         .iter()
@@ -47,7 +48,7 @@ pub fn host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
 }
 
 /// Prints TTL number.
-pub fn ttl(ttl: u32) -> io::Result<()> {
+pub fn print_ttl(ttl: u32) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     stdout.set_color(ColorSpec::new().set_fg(Some(Color::Blue)))?;
     writeln!(&mut stdout, "\nTTL = {ttl}")?;
@@ -55,8 +56,8 @@ pub fn ttl(ttl: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Prints a no-response message.
-pub fn error(msg: &str) -> io::Result<()> {
+/// Prints an error message.
+pub fn print_error(msg: &str) -> io::Result<()> {
     let mut stderr = StandardStream::stderr(ColorChoice::Always);
     stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
     writeln!(&mut stderr, "{msg}")?;

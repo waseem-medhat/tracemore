@@ -1,6 +1,6 @@
 //! Tracemore's entry point
 mod asn;
-mod print;
+mod display;
 mod probe;
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -67,21 +67,21 @@ async fn main() -> anyhow::Result<()> {
 
     for ttl in 1..=args.max_hops {
         if !args.classic {
-            print::ttl(ttl)?;
+            display::print_ttl(ttl)?;
         }
 
         tracer.set_ttl(ttl).context("couldn't set ttl")?;
         let outcome = tracer.probe(args.n_queries, skip_asn).await;
 
         if outcome.hosts.is_empty() {
-            print::error(&format!("{ttl:>2} [no response]"))?;
+            display::print_error(&format!("{ttl:>2} [no response]"))?;
         }
 
         for (ip, host) in outcome.hosts {
             if args.classic {
-                print::host_classic(ttl, &ip, &host);
+                display::print_host_classic(ttl, &ip, &host);
             } else {
-                print::host(&ip, &host, args.skip_asn)?;
+                display::print_host(&ip, &host, args.skip_asn)?;
             }
             if outcome.found_destination {
                 return Ok(());
