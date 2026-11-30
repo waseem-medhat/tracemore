@@ -65,6 +65,8 @@ async fn main() -> anyhow::Result<()> {
 
     let skip_asn = args.classic || args.skip_asn;
 
+    // display::start_tui().unwrap();
+
     for ttl in 1..=args.max_hops {
         if !args.classic {
             display::print_ttl(ttl)?;
