@@ -1,6 +1,9 @@
 //! TUI display
+use std::fmt::Write;
 use std::io::{self};
+use std::time::Duration;
 
+use ratatui::crossterm::event::poll;
 use ratatui::{
     DefaultTerminal, Frame,
     buffer::Buffer,
@@ -9,11 +12,12 @@ use ratatui::{
     style::Style,
     widgets::{Block, Paragraph, Widget},
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::tracer::Outcome;
 
-#[derive(Default)]
 struct App {
+    tracer_rx: UnboundedReceiver<anyhow::Result<Outcome>>,
     outcomes: Vec<Outcome>,
     exit: bool,
 }
@@ -23,6 +27,7 @@ struct App {
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         while !self.exit {
+            self.maybe_recv_outcome();
             terminal.draw(|frame| self.draw(frame))?;
             self.handle_events()?;
         }
@@ -30,10 +35,22 @@ impl App {
     }
 
     fn draw(&self, frame: &mut Frame) {
-        frame.render_widget(self, frame.area());
+        let area = frame.area();
+
+        let outer_block = Block::bordered()
+            .title("TRACEMORE")
+            .border_style(Style::new().dark_gray());
+
+        let inner_area = outer_block.inner(area);
+
+        frame.render_widget(outer_block, area);
+        frame.render_widget(self, inner_area);
     }
 
     fn handle_events(&mut self) -> io::Result<()> {
+        if let Ok(false) = poll(Duration::from_millis(100)) {
+            return Ok(());
+        }
         match event::read()? {
             Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
                 match key_event.code {
@@ -48,20 +65,33 @@ impl App {
         }
         Ok(())
     }
+
+    fn maybe_recv_outcome(&mut self) {
+        if let Ok(Ok(outcome)) = self.tracer_rx.try_recv() {
+            self.outcomes.push(outcome);
+        }
+    }
 }
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let block = Block::bordered()
-            .title("TRACEMORE")
-            .border_style(Style::new().dark_gray());
-        Paragraph::new("Hello worldz")
-            .centered()
-            .block(block)
-            .render(area, buf);
+        let mut output = String::new();
+        for outcome in &self.outcomes {
+            for (ip, host) in &outcome.hosts {
+                let _ = writeln!(output, "{} ({ip})", host.hostname);
+            }
+        }
+
+        let block = Block::new();
+        Paragraph::new(output).block(block).render(area, buf);
     }
 }
 
-pub fn start_tui() -> io::Result<()> {
-    ratatui::run(|term| App::default().run(term))
+pub fn start_tui(tracer_rx: UnboundedReceiver<anyhow::Result<Outcome>>) -> io::Result<()> {
+    let mut app = App {
+        tracer_rx,
+        exit: false,
+        outcomes: vec![],
+    };
+    ratatui::run(|term| app.run(term))
 }

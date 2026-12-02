@@ -31,6 +31,10 @@ struct Args {
     /// Classic mode, i.e., match the original `traceroute` tool output and disable ASN lookup
     #[arg(long, default_value_t = false)]
     classic: bool,
+
+    /// TUI mode
+    #[arg(long, default_value_t = false)]
+    tui: bool,
 }
 
 const PORT: u16 = 33434;
@@ -55,21 +59,26 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    println!(
-        "traceroute to {} ({}), {} hops max, 32 byte packets",
-        args.host,
-        target_addr.ip(),
-        args.max_hops,
-    );
-
     let skip_asn = args.classic || args.skip_asn;
     let tracer = Tracer::new(target_addr, args.max_hops, args.n_queries, skip_asn)
         .context("couldn't initialize tracer")?;
 
     let mut tracer_rx = tracer.run();
-    printer::print_outcomes(&mut tracer_rx, args.max_hops, args.classic, skip_asn)
-        .await
-        .context("print error")?;
+
+    if args.tui {
+        tui::start_tui(tracer_rx).context("tui error")?;
+    } else {
+        println!(
+            "traceroute to {} ({}), {} hops max, 32 byte packets",
+            args.host,
+            target_addr.ip(),
+            args.max_hops,
+        );
+
+        printer::print_outcomes(&mut tracer_rx, args.max_hops, args.classic, skip_asn)
+            .await
+            .context("print error")?;
+    }
 
     Ok(())
 }
