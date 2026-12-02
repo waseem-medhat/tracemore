@@ -14,7 +14,7 @@ use ratatui::{
 };
 use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
 
-use crate::probe::{HostInfo, Outcome};
+use crate::tracer::{HostInfo, Outcome};
 
 #[derive(Default)]
 struct App {

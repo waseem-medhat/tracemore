@@ -1,14 +1,14 @@
 //! Tracemore's entry point
 mod asn;
 mod display;
-mod probe;
+mod tracer;
 
 use std::net::{SocketAddr, ToSocketAddrs};
 
 use anyhow::{Context, bail};
 use clap::Parser;
 
-use crate::probe::Tracer;
+use crate::tracer::Tracer;
 
 #[derive(Parser)]
 struct Args {
