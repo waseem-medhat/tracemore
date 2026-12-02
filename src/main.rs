@@ -1,11 +1,12 @@
 //! Tracemore's entry point
 mod asn;
-mod display;
+mod printer;
 mod tracer;
+mod tui;
 
 use std::net::{SocketAddr, ToSocketAddrs};
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, bail};
 use clap::Parser;
 
 use crate::tracer::Tracer;
@@ -66,32 +67,9 @@ async fn main() -> anyhow::Result<()> {
         .context("couldn't initialize tracer")?;
 
     let mut tracer_rx = tracer.run();
-    for ttl in 1..=args.max_hops {
-        if !args.classic {
-            display::print_ttl(ttl)?;
-        }
-
-        let outcome = tracer_rx
-            .recv()
-            .await
-            .ok_or(anyhow!("no outcome received"))?
-            .context("probe error")?;
-
-        if outcome.hosts.is_empty() {
-            display::print_error(&format!("{ttl:>2} [no response]"))?;
-        }
-
-        for (ip, host) in outcome.hosts {
-            if args.classic {
-                display::print_host_classic(ttl, &ip, &host);
-            } else {
-                display::print_host(&ip, &host, args.skip_asn)?;
-            }
-            if outcome.found_destination {
-                return Ok(());
-            }
-        }
-    }
+    printer::print_outcomes(&mut tracer_rx, args.max_hops, args.classic, skip_asn)
+        .await
+        .context("print error")?;
 
     Ok(())
 }

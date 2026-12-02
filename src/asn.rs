@@ -5,7 +5,7 @@ use hickory_resolver::{
     proto::rr::RData,
 };
 
-use crate::display;
+use crate::printer;
 
 const HOST: &str = "origin.asn.cymru.com";
 
@@ -27,7 +27,7 @@ pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
     match lookup {
         Err(NetError::Dns(DnsError::NoRecordsFound(_))) => return None,
         Err(e) => {
-            let _ = display::print_error(&format!("ASN lookup error: {e}"));
+            let _ = printer::print_error(&format!("ASN lookup error: {e}"));
         }
         Ok(l) => {
             for answer in l.answers() {

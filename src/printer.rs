@@ -1,77 +1,58 @@
-//! Printing and TUI display utilities
+//! Console printer
+
 use std::{
     io::{self, Write},
     net::IpAddr,
 };
 
-use ratatui::{
-    DefaultTerminal, Frame,
-    buffer::Buffer,
-    crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
-    layout::Rect,
-    style::Style,
-    widgets::{Block, Paragraph, Widget},
-};
+use anyhow::{Context, anyhow};
 use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::tracer::{HostInfo, Outcome};
 
-#[derive(Default)]
-struct App {
-    outcomes: Vec<Outcome>,
-    exit: bool,
-}
-
-// TODO: delete allow
-#[allow(clippy::while_immutable_condition)]
-impl App {
-    fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
-        while !self.exit {
-            terminal.draw(|frame| self.draw(frame))?;
-            self.handle_events()?;
+pub async fn print_outcomes(
+    tracer_rx: &mut UnboundedReceiver<anyhow::Result<Outcome>>,
+    max_hops: u32,
+    classic: bool,
+    skip_asn: bool,
+) -> anyhow::Result<()> {
+    for ttl in 1..=max_hops {
+        if !classic {
+            print_ttl(ttl)?;
         }
-        Ok(())
-    }
 
-    fn draw(&self, frame: &mut Frame) {
-        frame.render_widget(self, frame.area());
-    }
+        let outcome = tracer_rx
+            .recv()
+            .await
+            .ok_or(anyhow!("no outcome received"))?
+            .context("probe error")?;
 
-    fn handle_events(&mut self) -> io::Result<()> {
-        match event::read()? {
-            Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
-                match key_event.code {
-                    KeyCode::Char('q') => self.exit = true,
-                    KeyCode::Char('c') if key_event.modifiers.contains(KeyModifiers::CONTROL) => {
-                        self.exit = true;
-                    }
-                    _ => {}
-                }
+        if outcome.hosts.is_empty() {
+            if classic {
+                print_error(&format!("{ttl:>2} [no response]"))?;
+            } else {
+                print_error("[no response]")?;
             }
-            _ => {}
         }
-        Ok(())
-    }
-}
 
-impl Widget for &App {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let block = Block::bordered()
-            .title("TRACEMORE")
-            .border_style(Style::new().dark_gray());
-        Paragraph::new("Hello worldz")
-            .centered()
-            .block(block)
-            .render(area, buf);
+        for (ip, host) in outcome.hosts {
+            if classic {
+                print_host_classic(ttl, &ip, &host);
+            } else {
+                print_host(&ip, &host, skip_asn)?;
+            }
+            if outcome.found_destination {
+                return Ok(());
+            }
+        }
     }
-}
 
-pub fn start_tui() -> io::Result<()> {
-    ratatui::run(|term| App::default().run(term))
+    Ok(())
 }
 
 /// Prints a host's info from a multi-query probe.
-pub fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
+fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     stdout.set_color(ColorSpec::new().set_bold(true))?;
 
@@ -98,7 +79,7 @@ pub fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()
 
 /// Prints a host's info from a multi-query probe in "classic" mode, i.e., matching the original
 /// `traceroute` tool.
-pub fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
+fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
     let durations_fmt = info
         .durations
         .iter()
@@ -110,7 +91,7 @@ pub fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
 }
 
 /// Prints TTL number.
-pub fn print_ttl(ttl: u32) -> io::Result<()> {
+fn print_ttl(ttl: u32) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
     stdout.set_color(ColorSpec::new().set_fg(Some(Color::Blue)))?;
     writeln!(&mut stdout, "\nTTL = {ttl}")?;
