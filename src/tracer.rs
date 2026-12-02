@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context, bail};
 use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
 use socket2::{Domain, Protocol, Socket, Type};
+use tokio::sync::mpsc;
 
 use crate::asn;
 
@@ -49,11 +50,25 @@ pub struct Tracer {
 
     /// Buffer for ICMP messages received
     response_buf: [u8; 1024],
+
+    /// Max TTL
+    max_hops: u32,
+
+    /// Number of queries per TTL probe
+    n_queries: u8,
+
+    /// Skip ASN info lookup
+    skip_asn: bool,
 }
 
 impl Tracer {
     /// Creates a new probe that targets the given address.
-    pub fn new(target: SocketAddr) -> anyhow::Result<Self> {
+    pub fn new(
+        target: SocketAddr,
+        max_hops: u32,
+        n_queries: u8,
+        skip_asn: bool,
+    ) -> anyhow::Result<Self> {
         let udp_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
             .context("couldn't create udp socket")?;
 
@@ -66,16 +81,45 @@ impl Tracer {
             snd_socket: udp_socket.into(),
             ttl_socket: icmp_socket.into(),
             response_buf: [0u8; 1024],
+            max_hops,
+            n_queries,
+            skip_asn,
         })
     }
 
+    /// Runs the tracer
+    pub fn run(mut self) -> mpsc::UnboundedReceiver<anyhow::Result<Outcome>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+
+        tokio::spawn(async move {
+            for ttl in 1..=self.max_hops {
+                if let Err(e) = self.set_ttl(ttl).context("couldn't set ttl") {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+
+                let outcome = self.probe(self.n_queries, self.skip_asn).await;
+                let done = outcome.found_destination;
+
+                if tx.send(Ok(outcome)).is_err() {
+                    return;
+                }
+                if done {
+                    break;
+                }
+            }
+        });
+
+        rx
+    }
+
     /// Configure the TTL for probes sent by the tracer.
-    pub fn set_ttl(&mut self, ttl: u32) -> anyhow::Result<()> {
+    fn set_ttl(&mut self, ttl: u32) -> anyhow::Result<()> {
         self.snd_socket.set_ttl(ttl).context("couldn't set ttl")
     }
 
     /// Probes the target N times.
-    pub async fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
+    async fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
         let mut outcome = Outcome::default();
 
         for _ in 0..n_queries {

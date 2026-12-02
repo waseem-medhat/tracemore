@@ -5,7 +5,7 @@ mod tracer;
 
 use std::net::{SocketAddr, ToSocketAddrs};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 
 use crate::tracer::Tracer;
@@ -61,19 +61,21 @@ async fn main() -> anyhow::Result<()> {
         args.max_hops,
     );
 
-    let mut tracer = Tracer::new(target_addr).context("couldn't initialize tracer")?;
-
     let skip_asn = args.classic || args.skip_asn;
+    let tracer = Tracer::new(target_addr, args.max_hops, args.n_queries, skip_asn)
+        .context("couldn't initialize tracer")?;
 
-    // display::start_tui().unwrap();
-
+    let mut tracer_rx = tracer.run();
     for ttl in 1..=args.max_hops {
         if !args.classic {
             display::print_ttl(ttl)?;
         }
 
-        tracer.set_ttl(ttl).context("couldn't set ttl")?;
-        let outcome = tracer.probe(args.n_queries, skip_asn).await;
+        let outcome = tracer_rx
+            .recv()
+            .await
+            .ok_or(anyhow!("no outcome received"))?
+            .context("probe error")?;
 
         if outcome.hosts.is_empty() {
             display::print_error(&format!("{ttl:>2} [no response]"))?;
