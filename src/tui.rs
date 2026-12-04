@@ -1,16 +1,17 @@
 //! TUI display
-use std::fmt::Write;
 use std::io::{self};
 use std::time::Duration;
 
 use ratatui::crossterm::event::poll;
+use ratatui::layout::Constraint;
+use ratatui::widgets::{Row, Table};
 use ratatui::{
     DefaultTerminal, Frame,
     buffer::Buffer,
     crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     layout::Rect,
     style::Style,
-    widgets::{Block, Paragraph, Widget},
+    widgets::{Block, Widget},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -75,15 +76,36 @@ impl App {
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let mut output = String::new();
+        let header = Row::new(["IP", "Host", "Time", "ASN info"]).style(Style::new().bold().blue());
+
+        let mut rows = vec![];
         for outcome in &self.outcomes {
-            for (ip, host) in &outcome.hosts {
-                let _ = writeln!(output, "{} ({ip})", host.hostname);
+            for (ip, info) in &outcome.hosts {
+                let durations_fmt = info
+                    .durations
+                    .iter()
+                    .map(|d| format!("{d:.1?}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+
+                let row = Row::new([
+                    format!("{ip}"),
+                    info.hostname.clone(),
+                    durations_fmt,
+                    info.asn_info.clone().unwrap_or_default(),
+                ]);
+                rows.push(row);
             }
         }
 
-        let block = Block::new();
-        Paragraph::new(output).block(block).render(area, buf);
+        let widths = [
+            Constraint::Percentage(15),
+            Constraint::Percentage(15),
+            Constraint::Percentage(20),
+            Constraint::Percentage(50),
+        ];
+        let table = Table::new(rows, widths).header(header).column_spacing(1);
+        table.render(area, buf);
     }
 }
 
