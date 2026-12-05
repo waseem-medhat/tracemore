@@ -22,7 +22,7 @@ pub struct Outcome {
 
 #[derive(Default)]
 pub struct HostInfo {
-    pub hostname: String,
+    pub hostname: Option<String>,
     pub durations: Vec<Duration>,
     pub asn_info: Option<String>,
 }
@@ -186,7 +186,7 @@ async fn add_hop(
     let host = match hosts.entry(*ip) {
         Entry::Occupied(e) => e.into_mut(),
         Entry::Vacant(e) => {
-            let hostname = dns_lookup::lookup_addr(ip).unwrap_or(ip.to_string());
+            let hostname = dns_lookup::lookup_addr(ip).ok();
             let asn_info = if skip_asn {
                 None
             } else {

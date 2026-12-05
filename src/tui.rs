@@ -90,7 +90,7 @@ impl Widget for &App {
 
                 let row = Row::new([
                     format!("{ip}"),
-                    info.hostname.clone(),
+                    info.hostname.clone().unwrap_or_default(),
                     durations_fmt,
                     info.asn_info.clone().unwrap_or_default(),
                 ]);

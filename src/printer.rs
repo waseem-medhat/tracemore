@@ -63,7 +63,11 @@ fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
 
-    writeln!(&mut stdout, "{} ({ip}) {durations_fmt}", info.hostname)?;
+    if let Some(hostname) = &info.hostname {
+        writeln!(&mut stdout, "{hostname} ({ip}) {durations_fmt}")?;
+    } else {
+        writeln!(&mut stdout, "{ip} {durations_fmt}")?;
+    };
     if !skip_asn {
         if let Some(asn_info) = &info.asn_info {
             stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)))?;
@@ -87,7 +91,11 @@ fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
         .collect::<Vec<_>>()
         .join(" ");
 
-    println!("{ttl:>2} {} ({ip}) {durations_fmt}", info.hostname);
+    if let Some(hostname) = &info.hostname {
+        println!("{ttl:>2} {hostname} ({ip}) {durations_fmt}");
+    } else {
+        println!("{ttl:>2} {ip} ({ip}) {durations_fmt}");
+    }
 }
 
 /// Prints TTL number.
