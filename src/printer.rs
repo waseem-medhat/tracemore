@@ -11,6 +11,34 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::tracer::{HostInfo, Outcome};
 
+enum TermColor {
+    White,
+    Blue,
+    Green,
+    Gray,
+    Red,
+}
+
+/// Terminal color helper
+fn set_color(stream: &mut StandardStream, color: TermColor, bold: bool) -> io::Result<()> {
+    match (color, bold) {
+        (TermColor::White, true) => stream.set_color(ColorSpec::new().set_bold(true)),
+        (TermColor::White, false) => stream.reset(),
+        (TermColor::Green, false) => stream.set_color(ColorSpec::new().set_fg(Some(Color::Green))),
+        (TermColor::Green, true) => {
+            stream.set_color(ColorSpec::new().set_fg(Some(Color::Green)).set_bold(true))
+        }
+        (TermColor::Blue, false) => stream.set_color(ColorSpec::new().set_fg(Some(Color::Blue))),
+        (TermColor::Blue, true) => {
+            stream.set_color(ColorSpec::new().set_fg(Some(Color::Blue)).set_bold(true))
+        }
+        (TermColor::Red, _) => stream.set_color(ColorSpec::new().set_fg(Some(Color::Red))),
+        (TermColor::Gray, _) => {
+            stream.set_color(ColorSpec::new().set_fg(Some(Color::Ansi256(239))))
+        }
+    }
+}
+
 pub async fn print_outcomes(
     tracer_rx: &mut UnboundedReceiver<anyhow::Result<Outcome>>,
     max_hops: u32,
@@ -39,11 +67,11 @@ pub async fn print_outcomes(
         for (ip, host) in outcome.hosts {
             if classic {
                 print_host_classic(ttl, &ip, &host);
-            } else {
-                print_host(&ip, &host, skip_asn)?;
-            }
-            if outcome.found_destination {
+            } else if outcome.found_destination {
+                print_host(&ip, &host, skip_asn, true)?;
                 return Ok(());
+            } else {
+                print_host(&ip, &host, skip_asn, false)?;
             }
         }
     }
@@ -52,9 +80,13 @@ pub async fn print_outcomes(
 }
 
 /// Prints a host's info from a multi-query probe.
-fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
+fn print_host(
+    ip: &IpAddr,
+    info: &HostInfo,
+    skip_asn: bool,
+    is_destination: bool,
+) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
-    stdout.set_color(ColorSpec::new().set_bold(true))?;
 
     let durations_fmt = info
         .durations
@@ -63,21 +95,31 @@ fn print_host(ip: &IpAddr, info: &HostInfo, skip_asn: bool) -> io::Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
 
+    if is_destination {
+        set_color(&mut stdout, TermColor::Green, true)?;
+    } else {
+        set_color(&mut stdout, TermColor::White, true)?;
+    }
+
     if let Some(hostname) = &info.hostname {
         writeln!(&mut stdout, "{hostname} ({ip}) {durations_fmt}")?;
     } else {
         writeln!(&mut stdout, "{ip} {durations_fmt}")?;
-    };
+    }
     if !skip_asn {
         if let Some(asn_info) = &info.asn_info {
-            stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)))?;
+            if is_destination {
+                set_color(&mut stdout, TermColor::Green, false)?;
+            } else {
+                set_color(&mut stdout, TermColor::White, false)?;
+            }
             writeln!(&mut stdout, "{asn_info}")?;
         } else {
-            stdout.set_color(ColorSpec::new().set_fg(Some(Color::Ansi256(239))))?;
+            set_color(&mut stdout, TermColor::Gray, false)?;
             writeln!(&mut stdout, "[No AS info]")?;
         }
     }
-    stdout.set_color(ColorSpec::new().set_reset(true))?;
+    set_color(&mut stdout, TermColor::White, false)?;
     Ok(())
 }
 
@@ -101,17 +143,17 @@ fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
 /// Prints TTL number.
 fn print_ttl(ttl: u32) -> io::Result<()> {
     let mut stdout = StandardStream::stdout(ColorChoice::Always);
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Blue)))?;
+    set_color(&mut stdout, TermColor::Blue, false)?;
     writeln!(&mut stdout, "\nTTL = {ttl}")?;
-    stdout.set_color(ColorSpec::new().set_reset(true))?;
+    set_color(&mut stdout, TermColor::White, false)?;
     Ok(())
 }
 
 /// Prints an error message.
 pub fn print_error(msg: &str) -> io::Result<()> {
     let mut stderr = StandardStream::stderr(ColorChoice::Always);
-    stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
+    set_color(&mut stderr, TermColor::Red, false)?;
     writeln!(&mut stderr, "{msg}")?;
-    stderr.set_color(ColorSpec::new().set_reset(true))?;
+    set_color(&mut stderr, TermColor::White, false)?;
     Ok(())
 }
