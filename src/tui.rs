@@ -23,8 +23,6 @@ struct App {
     exit: bool,
 }
 
-// TODO: delete allow
-#[allow(clippy::while_immutable_condition)]
 impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         while !self.exit {
@@ -76,31 +74,40 @@ impl App {
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let header = Row::new(["IP", "Host", "Time", "ASN info"]).style(Style::new().bold().blue());
+        let header =
+            Row::new(["TTL", "Host", "Time", "ASN info"]).style(Style::new().bold().blue());
 
         let mut rows = vec![];
-        for outcome in &self.outcomes {
+        for (ttl, outcome) in self.outcomes.iter().enumerate() {
             for (ip, info) in &outcome.hosts {
+                let ttl_fmt = format!("{ttl:>3}");
                 let durations_fmt = info
                     .durations
                     .iter()
                     .map(|d| format!("{d:.1?}"))
                     .collect::<Vec<_>>()
                     .join(" ");
+                let (host_fmt, height) = if let Some(hostname) = &info.hostname {
+                    (format!("{hostname}\n({ip})"), 2)
+                } else {
+                    (ip.to_string(), 1)
+                };
+                let asn_fmt = info.asn_info.clone().unwrap_or_default();
 
-                let row = Row::new([
-                    format!("{ip}"),
-                    info.hostname.clone().unwrap_or_default(),
-                    durations_fmt,
-                    info.asn_info.clone().unwrap_or_default(),
-                ]);
+                let row = if outcome.found_destination {
+                    Row::new([ttl_fmt, host_fmt, durations_fmt, asn_fmt])
+                        .style(Style::new().green())
+                        .height(height)
+                } else {
+                    Row::new([ttl_fmt, host_fmt, durations_fmt, asn_fmt]).height(height)
+                };
                 rows.push(row);
             }
         }
 
         let widths = [
-            Constraint::Percentage(15),
-            Constraint::Percentage(15),
+            Constraint::Length(3),
+            Constraint::Percentage(30),
             Constraint::Percentage(20),
             Constraint::Percentage(50),
         ];
