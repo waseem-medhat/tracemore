@@ -116,7 +116,7 @@ impl Widget for &App {
     }
 }
 
-pub fn start_tui(tracer_rx: UnboundedReceiver<anyhow::Result<Outcome>>) -> io::Result<()> {
+pub fn start(tracer_rx: UnboundedReceiver<anyhow::Result<Outcome>>) -> io::Result<()> {
     let mut app = App {
         tracer_rx,
         exit: false,

@@ -1,58 +1,29 @@
 //! Tracemore's entry point
+mod args;
 mod asn;
 mod printer;
 mod tracer;
 mod tui;
 
-use std::net::{SocketAddr, ToSocketAddrs};
-
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::Parser;
+use std::net::ToSocketAddrs;
 
+use crate::args::Args;
 use crate::tracer::Tracer;
-
-#[derive(Parser)]
-struct Args {
-    /// Target hostname or IP
-    host: String,
-
-    /// Max TTL (number of hops) for outgoing packets
-    #[arg(short, long, default_value_t = 64)]
-    max_hops: u32,
-
-    /// Number of queries to try per TTL
-    #[arg(short, long, default_value_t = 3)]
-    n_queries: u8,
-
-    /// Skip ASN info lookup
-    #[arg(long, default_value_t = false)]
-    skip_asn: bool,
-
-    /// Classic mode, i.e., match the original `traceroute` tool output and disable ASN lookup
-    #[arg(long, default_value_t = false)]
-    classic: bool,
-}
 
 const PORT: u16 = 33434;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let target_addrs: Vec<SocketAddr> = (args.host.as_str(), PORT)
+    let mut target_addrs = (args.host.as_str(), PORT)
         .to_socket_addrs()
-        .context("couldn't resolve given hostname")?
-        .collect();
+        .context("couldn't resolve given hostname")?;
 
-    let target_addr = match target_addrs.len() {
-        1 => target_addrs[0],
-        0 => {
-            bail!("given hostname resolved to zero addresses");
-        }
-        _ => {
-            let addr = target_addrs[0];
-            println!("{} has multiple addresses; using {}", args.host, addr.ip());
-            addr
-        }
+    let Some(target_addr) = target_addrs.next() else {
+        // Normally it shouldn't be possible to resolve to zero addresses (without an error).
+        unreachable!();
     };
 
     let skip_asn = args.classic || args.skip_asn;
@@ -61,18 +32,25 @@ async fn main() -> anyhow::Result<()> {
 
     let mut tracer_rx = tracer.run();
 
-    if args.classic {
-        println!(
-            "traceroute to {} ({}), {} hops max, 32 byte packets",
-            args.host,
-            target_addr.ip(),
-            args.max_hops,
-        );
-
-        printer::print_outcomes(&mut tracer_rx, args.max_hops)
-            .await
-            .context("print error")
-    } else {
-        tui::start_tui(tracer_rx).context("tui error")
+    if !args.classic {
+        return tui::start(tracer_rx).context("tui error");
     }
+
+    if target_addrs.len() > 1 {
+        println!(
+            "{} has multiple addresses; using {}",
+            args.host,
+            target_addr.ip()
+        );
+    }
+    println!(
+        "traceroute to {} ({}), {} hops max, 32 byte packets",
+        args.host,
+        target_addr.ip(),
+        args.max_hops,
+    );
+
+    printer::print_outcomes(&mut tracer_rx, args.max_hops)
+        .await
+        .context("print error")
 }

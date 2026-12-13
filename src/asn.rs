@@ -8,9 +8,9 @@ const ASN_HOST: &str = "asn.cymru.com";
 /// Looks up ASN info using Team Cymru's DNS service.
 pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
     let resolver = hickory_resolver::Resolver::builder_tokio()
-        .unwrap()
+        .ok()?
         .build()
-        .unwrap();
+        .ok()?;
 
     let lookup_name = if let IpAddr::V4(ipv4) = ip {
         let o = ipv4.octets();
@@ -31,13 +31,13 @@ pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
 
 /// Unpacks the (first) TXT record data from the given lookup
 fn unpack_txt(lookup: &Lookup) -> Option<String> {
-    let txt_data = lookup.answers().iter().find_map(|answer| {
-        if let RData::TXT(txt_rec) = &answer.data {
-            txt_rec.txt_data.first()
-        } else {
-            None
-        }
-    });
+    let txt_data = lookup
+        .answers()
+        .iter()
+        .find_map(|answer| match &answer.data {
+            RData::TXT(txt_rec) => txt_rec.txt_data.first(),
+            _ => None,
+        });
 
     txt_data.map(|data| String::from_utf8_lossy(data).to_string())
 }
