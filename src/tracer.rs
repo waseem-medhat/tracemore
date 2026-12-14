@@ -204,23 +204,17 @@ async fn add_hop(
 
 /// Parses the received ICMP message from the buffer.
 fn parse_icmp_packet(buf: &mut [u8], len: usize) -> anyhow::Result<Icmpv4Slice<'_>> {
-    flip_len_field(buf, len).context("couldn't flip the len field in response buf")?;
+    #[cfg(target_os = "macos")]
+    {
+        // In macOS, the len field in the IP packet header is in host byte order (little endian).
+        // So, make it network byte order before parsing.
+        let len_u16: u16 = len.try_into().context("response len is not a u16")?;
+        buf[2..4].copy_from_slice(&len_u16.to_be_bytes());
+    }
+
     let resp_sliced = SlicedPacket::from_ip(&buf[..len]).context("couldn't parse response")?;
     let Some(TransportSlice::Icmpv4(icmp_packet)) = resp_sliced.transport else {
         bail!("expected an icmpv4 packet");
     };
     Ok(icmp_packet)
-}
-
-// Flips the length field in an ICMP packet buffer if on macOS. No-op in other OSs.
-//
-// In macOS, the len field in the IP packet header is in host byte order (little endian).
-// So, make it network byte order before parsing.
-fn flip_len_field(buf: &mut [u8], len: usize) -> anyhow::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let len_u16: u16 = len.try_into().context("response len is not a u16")?;
-        buf[2..4].copy_from_slice(&len_u16.to_be_bytes());
-    }
-    Ok(())
 }
