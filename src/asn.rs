@@ -1,12 +1,20 @@
 use std::net::IpAddr;
 
 use hickory_resolver::{lookup::Lookup, proto::rr::RData};
+use serde::Serialize;
 
 const ORIGIN_HOST: &str = "origin.asn.cymru.com";
 const ASN_HOST: &str = "asn.cymru.com";
 
+/// ASN lookup info
+#[derive(Default, Clone, Serialize)]
+pub struct AsnInfo {
+    pub name: String,
+    pub country: String,
+}
+
 /// Looks up ASN info using Team Cymru's DNS service.
-pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
+pub async fn lookup_dns(ip: &IpAddr) -> Option<AsnInfo> {
     let resolver = hickory_resolver::Resolver::builder_tokio()
         .ok()?
         .build()
@@ -26,7 +34,18 @@ pub async fn lookup_dns(ip: &IpAddr) -> Option<String> {
     let lookup_name = format!("AS{asn}.{ASN_HOST}");
     let lookup = resolver.txt_lookup(&lookup_name).await;
 
-    lookup.ok().map(|l| unpack_txt(&l))?
+    // Format:
+    // ASN | Country | Registry | Allocation Date | AS Name
+    let asn_str = lookup.ok().map(|l| unpack_txt(&l))??;
+    let mut asn_split = asn_str.split('|');
+    let Some(country) = asn_split.nth(1).map(|s| s.trim().to_owned()) else {
+        return None;
+    };
+    let Some(name) = asn_split.nth(2).map(|s| s.trim().to_owned()) else {
+        return None;
+    };
+
+    Some(AsnInfo { name, country })
 }
 
 /// Unpacks the (first) TXT record data from the given lookup

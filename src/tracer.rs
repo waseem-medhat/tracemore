@@ -10,7 +10,7 @@ use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::mpsc;
 
-use crate::asn;
+use crate::asn::{self, AsnInfo};
 
 const SND_DATA: &str = "tracemore trace route";
 
@@ -25,7 +25,7 @@ pub struct Outcome {
 pub struct HostInfo {
     pub hostname: Option<String>,
     pub durations: Vec<Duration>,
-    pub asn_info: Option<String>,
+    pub asn_info: Option<AsnInfo>,
 }
 
 /// Outcome of a single probe

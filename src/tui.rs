@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::poll;
 use ratatui::layout::Constraint;
-use ratatui::widgets::{Row, Table};
+use ratatui::widgets::{Padding, Row, Table};
 use ratatui::{
     DefaultTerminal, Frame,
     buffer::Buffer,
@@ -38,6 +38,7 @@ impl App {
 
         let outer_block = Block::bordered()
             .title("TRACEMORE")
+            .padding(Padding::horizontal(1))
             .border_style(Style::new().dark_gray());
 
         let inner_area = outer_block.inner(area);
@@ -74,8 +75,8 @@ impl App {
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let header =
-            Row::new(["TTL", "Host", "Time", "ASN info"]).style(Style::new().bold().blue());
+        let header = Row::new(["TTL", "Host", "Time", "Country", "AS Name"])
+            .style(Style::new().bold().blue());
 
         let mut rows = vec![];
         for (ttl, outcome) in self.outcomes.iter().enumerate() {
@@ -92,14 +93,27 @@ impl Widget for &App {
                 } else {
                     (ip.to_string(), 1)
                 };
-                let asn_fmt = info.asn_info.clone().unwrap_or_default();
+                let asn_info = info.asn_info.clone().unwrap_or_default();
 
                 let row = if outcome.found_destination {
-                    Row::new([ttl_fmt, host_fmt, durations_fmt, asn_fmt])
-                        .style(Style::new().green())
-                        .height(height)
+                    Row::new([
+                        ttl_fmt,
+                        host_fmt,
+                        durations_fmt,
+                        asn_info.country,
+                        asn_info.name,
+                    ])
+                    .style(Style::new().green())
+                    .height(height)
                 } else {
-                    Row::new([ttl_fmt, host_fmt, durations_fmt, asn_fmt]).height(height)
+                    Row::new([
+                        ttl_fmt,
+                        host_fmt,
+                        durations_fmt,
+                        asn_info.country,
+                        asn_info.name,
+                    ])
+                    .height(height)
                 };
                 rows.push(row);
             }
@@ -109,9 +123,10 @@ impl Widget for &App {
             Constraint::Length(3),
             Constraint::Percentage(30),
             Constraint::Percentage(20),
+            Constraint::Length(7),
             Constraint::Percentage(50),
         ];
-        let table = Table::new(rows, widths).header(header).column_spacing(1);
+        let table = Table::new(rows, widths).header(header).column_spacing(2);
         table.render(area, buf);
     }
 }
