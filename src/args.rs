@@ -21,4 +21,8 @@ pub struct Args {
     /// Classic mode, i.e., match the original `traceroute` tool output and disable ASN lookup
     #[arg(long, default_value_t = false)]
     pub classic: bool,
+
+    /// JSON output file
+    #[arg(long, short)]
+    pub output: Option<String>,
 }

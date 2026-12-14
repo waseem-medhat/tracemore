@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
+use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::mpsc;
 
@@ -14,13 +15,13 @@ use crate::asn;
 const SND_DATA: &str = "tracemore trace route";
 
 /// Outcome of a probe - multiple queries with a single TTL
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct Outcome {
     pub hosts: HashMap<IpAddr, HostInfo>,
     pub found_destination: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 pub struct HostInfo {
     pub hostname: Option<String>,
     pub durations: Vec<Duration>,

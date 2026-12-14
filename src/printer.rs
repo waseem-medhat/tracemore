@@ -11,10 +11,9 @@ pub async fn print_outcomes(
     max_hops: u32,
 ) -> anyhow::Result<()> {
     for ttl in 1..=max_hops {
-        let Some(outcome) = tracer_rx.recv().await else {
+        let Some(Ok(outcome)) = tracer_rx.recv().await else {
             return Ok(());
         };
-        let outcome = outcome?;
 
         if outcome.hosts.is_empty() {
             println!("{ttl:>2} [no response]");
