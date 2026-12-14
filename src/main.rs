@@ -5,9 +5,12 @@ mod printer;
 mod tracer;
 mod tui;
 
+use std::fs::File;
+use std::io::Write;
+use std::net::ToSocketAddrs;
+
 use anyhow::Context;
 use clap::Parser;
-use std::net::ToSocketAddrs;
 
 use crate::args::Args;
 use crate::tracer::Tracer;
@@ -32,10 +35,29 @@ async fn main() -> anyhow::Result<()> {
 
     let mut tracer_rx = tracer.run();
 
-    if !args.classic {
+    // TUI mode
+    if !args.classic && args.output.is_none() {
         return tui::start(tracer_rx).context("tui error");
     }
 
+    // Output mode
+    if let Some(file_path) = args.output {
+        let mut file = File::create(file_path).context("couldn't create file")?;
+        let mut outcomes = Vec::with_capacity(args.max_hops as usize);
+
+        for _ttl in 1..=args.max_hops {
+            let Some(Ok(outcome)) = tracer_rx.recv().await else {
+                break;
+            };
+            outcomes.push(outcome);
+        }
+
+        let json_str = serde_json::to_string(&outcomes).context("couldn't serialize json")?;
+        file.write_all(json_str.as_bytes())
+            .context("couldn't write json file")?;
+    }
+
+    // Classic mode
     if target_addrs.len() > 1 {
         println!(
             "{} has multiple addresses; using {}",
