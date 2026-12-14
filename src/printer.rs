@@ -1,45 +1,38 @@
 //! Console printer
 
-use std::net::IpAddr;
-
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::tracer::{HostInfo, Outcome};
+use crate::tracer::Probe;
 
-pub async fn print_outcomes(
-    tracer_rx: &mut UnboundedReceiver<anyhow::Result<Outcome>>,
-    max_hops: u32,
+pub async fn probes(
+    tracer_rx: &mut UnboundedReceiver<anyhow::Result<Probe>>,
 ) -> anyhow::Result<()> {
-    for ttl in 1..=max_hops {
-        let Some(Ok(outcome)) = tracer_rx.recv().await else {
-            return Ok(());
-        };
-
-        if outcome.hosts.is_empty() {
-            println!("{ttl:>2} [no response]");
+    while let Some(Ok(probe)) = tracer_rx.recv().await {
+        if probe.hosts.is_empty() {
+            println!("{:>2} [no response]", probe.ttl);
         }
 
-        for (ip, host) in outcome.hosts {
-            print_host_classic(ttl, &ip, &host);
+        for (i, (ip, host)) in probe.hosts.iter().enumerate() {
+            let durations_fmt = host
+                .rtts
+                .iter()
+                .map(|d| format!("{d:.1?}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            if i == 0 {
+                print!("{:>2} ", probe.ttl);
+            } else {
+                print!("   ");
+            }
+
+            if let Some(hostname) = &host.name {
+                println!("{hostname} ({ip}) {durations_fmt}");
+            } else {
+                println!("{ip} ({ip}) {durations_fmt}");
+            }
         }
     }
 
     Ok(())
-}
-
-/// Prints a host's info from a multi-query probe in "classic" mode, i.e., matching the original
-/// `traceroute` tool.
-fn print_host_classic(ttl: u32, ip: &IpAddr, info: &HostInfo) {
-    let durations_fmt = info
-        .durations
-        .iter()
-        .map(|d| format!("{d:.1?}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    if let Some(hostname) = &info.hostname {
-        println!("{ttl:>2} {hostname} ({ip}) {durations_fmt}");
-    } else {
-        println!("{ttl:>2} {ip} ({ip}) {durations_fmt}");
-    }
 }

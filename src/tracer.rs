@@ -1,3 +1,11 @@
+//! Core tracing logic
+//!
+//! Terminology:
+//
+//! - Tracer: a struct with config fields needed to run the tracing.
+//! - Probe: what the tracer does once per TTL. A probe includes sending one or more queries.
+//! - Query: when the tracer sends a single packet.
+
 use std::{
     collections::{HashMap, hash_map::Entry},
     net::{IpAddr, SocketAddr, UdpSocket},
@@ -14,28 +22,37 @@ use crate::asn::{self, AsnInfo};
 
 const SND_DATA: &str = "tracemore trace route";
 
-/// Outcome of a probe - multiple queries with a single TTL
+/// Outcome of a probe (multiple queries with a single TTL)
 #[derive(Default, Serialize)]
-pub struct Outcome {
+pub struct Probe {
+    /// Probe's TTL
+    pub ttl: u32,
+
+    /// Host(s) reached with this probe
     pub hosts: HashMap<IpAddr, HostInfo>,
-    pub found_destination: bool,
 }
 
+/// Information of a host that responded in a hop
 #[derive(Default, Serialize)]
 pub struct HostInfo {
-    pub hostname: Option<String>,
-    pub durations: Vec<Duration>,
+    /// Hostname
+    pub name: Option<String>,
+
+    /// Round-trip times
+    pub rtts: Vec<Duration>,
+
+    /// AS lookup info
     pub asn_info: Option<AsnInfo>,
 }
 
-/// Outcome of a single probe
-enum ProbeOnceOutcome {
+/// Outcome of a single query
+enum Query {
     Ttl((IpAddr, Duration)),
     FoundDestination((IpAddr, Duration)),
     NoResponse,
 }
 
-/// Core struct for probing
+/// Core tracer struct
 pub struct Tracer {
     /// Target address
     target: SocketAddr,
@@ -55,7 +72,7 @@ pub struct Tracer {
     /// Max TTL
     max_hops: u32,
 
-    /// Number of queries per TTL probe
+    /// Number of queries per probe (i.e, per TTL)
     n_queries: u8,
 
     /// Skip ASN info lookup
@@ -89,7 +106,7 @@ impl Tracer {
     }
 
     /// Runs the tracer
-    pub fn run(mut self) -> mpsc::UnboundedReceiver<anyhow::Result<Outcome>> {
+    pub fn run(mut self) -> mpsc::UnboundedReceiver<anyhow::Result<Probe>> {
         let (tx, rx) = mpsc::unbounded_channel();
 
         tokio::spawn(async move {
@@ -99,10 +116,10 @@ impl Tracer {
                     return;
                 }
 
-                let outcome = self.probe(self.n_queries, self.skip_asn).await;
-                let done = outcome.found_destination;
+                let probe = self.probe(ttl, self.n_queries, self.skip_asn).await;
+                let done = probe.hosts.keys().any(|ip| *ip == self.target.ip());
 
-                if tx.send(Ok(outcome)).is_err() {
+                if tx.send(Ok(probe)).is_err() {
                     return;
                 }
                 if done {
@@ -119,30 +136,32 @@ impl Tracer {
         self.snd_socket.set_ttl(ttl).context("couldn't set ttl")
     }
 
-    /// Probes the target N times.
-    async fn probe(&mut self, n_queries: u8, skip_asn: bool) -> Outcome {
-        let mut outcome = Outcome::default();
+    /// Probes the target by sending N queries.
+    async fn probe(&mut self, ttl: u32, n_queries: u8, skip_asn: bool) -> Probe {
+        let mut probe = Probe {
+            ttl,
+            hosts: HashMap::new(),
+        };
 
         for _ in 0..n_queries {
-            let probe_once_outcome = self.probe_once();
-            match &probe_once_outcome {
-                Ok(ProbeOnceOutcome::FoundDestination((ip, duration))) => {
-                    add_hop(&mut outcome.hosts, ip, duration, skip_asn).await;
-                    outcome.found_destination = true;
-                    return outcome;
+            let query = self.query();
+            match &query {
+                Ok(Query::FoundDestination((ip, duration))) => {
+                    add_hop(&mut probe.hosts, ip, duration, skip_asn).await;
+                    return probe;
                 }
-                Ok(ProbeOnceOutcome::Ttl((ip, duration))) => {
-                    add_hop(&mut outcome.hosts, ip, duration, skip_asn).await;
+                Ok(Query::Ttl((ip, duration))) => {
+                    add_hop(&mut probe.hosts, ip, duration, skip_asn).await;
                 }
                 _ => {}
             }
         }
 
-        outcome
+        probe
     }
 
-    /// Probes the target once.
-    fn probe_once(&mut self) -> anyhow::Result<ProbeOnceOutcome> {
+    /// Sends one query
+    fn query(&mut self) -> anyhow::Result<Query> {
         let start_time = time::Instant::now();
 
         self.snd_socket
@@ -150,7 +169,7 @@ impl Tracer {
             .context("couldn't send udp packet")?;
 
         let Ok((len, recv_addr)) = self.ttl_socket.recv_from(&mut self.response_buf) else {
-            return Ok(ProbeOnceOutcome::NoResponse);
+            return Ok(Query::NoResponse);
         };
 
         let duration = start_time.elapsed();
@@ -167,9 +186,9 @@ impl Tracer {
         let found_destination = recv_ip == self.target.ip();
 
         if found_destination {
-            Ok(ProbeOnceOutcome::FoundDestination((recv_ip, duration)))
+            Ok(Query::FoundDestination((recv_ip, duration)))
         } else if got_ttl {
-            Ok(ProbeOnceOutcome::Ttl((recv_ip, duration)))
+            Ok(Query::Ttl((recv_ip, duration)))
         } else {
             bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }
@@ -194,13 +213,13 @@ async fn add_hop(
                 asn::lookup_dns(ip).await
             };
             e.insert(HostInfo {
-                hostname,
+                name: hostname,
                 asn_info,
-                durations: vec![],
+                rtts: vec![],
             })
         }
     };
-    host.durations.push(*duration);
+    host.rtts.push(*duration);
 }
 
 /// Parses the received ICMP message from the buffer.
