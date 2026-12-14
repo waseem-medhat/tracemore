@@ -55,6 +55,8 @@ async fn main() -> anyhow::Result<()> {
         let json_str = serde_json::to_string(&outcomes).context("couldn't serialize json")?;
         file.write_all(json_str.as_bytes())
             .context("couldn't write json file")?;
+
+        return Ok(());
     }
 
     // Classic mode
