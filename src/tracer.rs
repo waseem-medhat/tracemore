@@ -45,13 +45,6 @@ pub struct HostInfo {
     pub asn_info: Option<AsnInfo>,
 }
 
-/// Outcome of a single query
-enum Query {
-    Ttl((IpAddr, Duration)),
-    FoundDestination((IpAddr, Duration)),
-    NoResponse,
-}
-
 /// Core tracer struct
 pub struct Tracer {
     /// Target address
@@ -144,16 +137,8 @@ impl Tracer {
         };
 
         for _ in 0..n_queries {
-            let query = self.query();
-            match &query {
-                Ok(Query::FoundDestination((ip, duration))) => {
-                    add_hop(&mut probe.hosts, ip, duration, skip_asn).await;
-                    return probe;
-                }
-                Ok(Query::Ttl((ip, duration))) => {
-                    add_hop(&mut probe.hosts, ip, duration, skip_asn).await;
-                }
-                _ => {}
+            if let Ok(Some((ip, duration))) = self.query() {
+                add_hop(&mut probe.hosts, &ip, &duration, skip_asn).await;
             }
         }
 
@@ -161,7 +146,7 @@ impl Tracer {
     }
 
     /// Sends one query
-    fn query(&mut self) -> anyhow::Result<Query> {
+    fn query(&mut self) -> anyhow::Result<Option<(IpAddr, Duration)>> {
         let start_time = time::Instant::now();
 
         self.snd_socket
@@ -169,7 +154,7 @@ impl Tracer {
             .context("couldn't send udp packet")?;
 
         let Ok((len, recv_addr)) = self.ttl_socket.recv_from(&mut self.response_buf) else {
-            return Ok(Query::NoResponse);
+            return Ok(None);
         };
 
         let duration = start_time.elapsed();
@@ -185,10 +170,8 @@ impl Tracer {
         let recv_ip = recv_addr.ip();
         let found_destination = recv_ip == self.target.ip();
 
-        if found_destination {
-            Ok(Query::FoundDestination((recv_ip, duration)))
-        } else if got_ttl {
-            Ok(Query::Ttl((recv_ip, duration)))
+        if found_destination || got_ttl {
+            Ok(Some((recv_ip, duration)))
         } else {
             bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }

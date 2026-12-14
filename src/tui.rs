@@ -87,6 +87,21 @@ impl Widget for &App {
 
         let mut rows = vec![];
         for probe in &self.probes {
+            if probe.hosts.is_empty() {
+                rows.push(
+                    Row::new([
+                        String::new(),
+                        format!("{:>3}", probe.ttl),
+                        String::from("[No response]"),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ])
+                    .style(Style::new().red()),
+                );
+            }
+
             for (i, (ip, info)) in probe.hosts.iter().enumerate() {
                 let ttl_fmt = if i == 0 {
                     format!("{:>3}", probe.ttl)
