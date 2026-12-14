@@ -7,7 +7,7 @@ mod tui;
 
 use std::fs::File;
 use std::io::Write;
-use std::net::ToSocketAddrs;
+use std::net::{SocketAddr, ToSocketAddrs};
 
 use anyhow::Context;
 use clap::Parser;
@@ -20,17 +20,18 @@ const PORT: u16 = 33434;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let mut target_addrs = (args.host.as_str(), PORT)
+    let target_addrs: Vec<SocketAddr> = (args.host.as_str(), PORT)
         .to_socket_addrs()
-        .context("couldn't resolve given hostname")?;
+        .context("couldn't resolve given hostname")?
+        .collect();
 
-    let Some(target_addr) = target_addrs.next() else {
+    let Some(target_addr) = target_addrs.first() else {
         // Normally it shouldn't be possible to resolve to zero addresses (without an error).
         unreachable!();
     };
 
     let skip_asn = args.classic || args.skip_asn;
-    let tracer = Tracer::new(target_addr, args.max_hops, args.n_queries, skip_asn)
+    let tracer = Tracer::new(*target_addr, args.max_hops, args.n_queries, skip_asn)
         .context("couldn't initialize tracer")?;
 
     let mut tracer_rx = tracer.run();
