@@ -14,6 +14,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use etherparse::{Icmpv4Slice, Icmpv4Type, SlicedPacket, TransportSlice, icmpv4::TimeExceededCode};
+use hickory_resolver::{Resolver, net::runtime::TokioRuntimeProvider};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::mpsc;
@@ -70,6 +71,9 @@ pub struct Tracer {
 
     /// Skip ASN info lookup
     skip_asn: bool,
+
+    /// DNS resolver, used for ASN info lookup
+    resolver: Option<Resolver<TokioRuntimeProvider>>,
 }
 
 impl Tracer {
@@ -87,6 +91,12 @@ impl Tracer {
             .context("couldn't create icmp socket")?;
         icmp_socket.set_read_timeout(Some(Duration::from_secs(5)))?;
 
+        let resolver = if skip_asn {
+            None
+        } else {
+            Some(hickory_resolver::Resolver::builder_tokio()?.build()?)
+        };
+
         Ok(Self {
             target,
             snd_socket: udp_socket.into(),
@@ -95,6 +105,7 @@ impl Tracer {
             max_hops,
             n_queries,
             skip_asn,
+            resolver,
         })
     }
 
@@ -109,7 +120,7 @@ impl Tracer {
                     return;
                 }
 
-                let probe = self.probe(ttl, self.n_queries, self.skip_asn).await;
+                let probe = self.probe(ttl).await;
                 let done = probe.hosts.keys().any(|ip| *ip == self.target.ip());
 
                 if tx.send(Ok(probe)).is_err() {
@@ -130,15 +141,15 @@ impl Tracer {
     }
 
     /// Probes the target by sending N queries.
-    async fn probe(&mut self, ttl: u32, n_queries: u8, skip_asn: bool) -> Probe {
+    async fn probe(&mut self, ttl: u32) -> Probe {
         let mut probe = Probe {
             ttl,
             hosts: HashMap::new(),
         };
 
-        for _ in 0..n_queries {
+        for _ in 0..self.n_queries {
             if let Ok(Some((ip, duration))) = self.query() {
-                add_hop(&mut probe.hosts, &ip, &duration, skip_asn).await;
+                self.add_hop(&mut probe.hosts, &ip, &duration).await;
             }
         }
 
@@ -176,33 +187,37 @@ impl Tracer {
             bail!("unexpected non-time exceeded message, type: {icmp_type:?}")
         }
     }
-}
 
-/// Adds a hop info to the hosts hashmap, looking up its hostname and ASN info if it's a new entry
-/// in the hashmap.
-async fn add_hop(
-    hosts: &mut HashMap<IpAddr, HostInfo>,
-    ip: &IpAddr,
-    duration: &Duration,
-    skip_asn: bool,
-) {
-    let host = match hosts.entry(*ip) {
-        Entry::Occupied(e) => e.into_mut(),
-        Entry::Vacant(e) => {
-            let hostname = dns_lookup::lookup_addr(ip).ok();
-            let asn_info = if skip_asn {
-                None
-            } else {
-                asn::lookup_dns(ip).await
-            };
-            e.insert(HostInfo {
-                name: hostname,
-                asn_info,
-                rtts: vec![],
-            })
-        }
-    };
-    host.rtts.push(*duration);
+    /// Adds a hop info to the hosts hashmap, looking up its hostname and ASN info if it's a new entry
+    /// in the hashmap.
+    async fn add_hop(
+        &self,
+        hosts: &mut HashMap<IpAddr, HostInfo>,
+        ip: &IpAddr,
+        duration: &Duration,
+    ) {
+        let host = match hosts.entry(*ip) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                let hostname = dns_lookup::lookup_addr(ip).ok();
+                let asn_info = if self.skip_asn {
+                    None
+                } else {
+                    let Some(resolver) = &self.resolver else {
+                        // skip_asn == false, so a resolver must've been initialized
+                        unreachable!();
+                    };
+                    asn::lookup_dns(ip, resolver).await
+                };
+                e.insert(HostInfo {
+                    name: hostname,
+                    asn_info,
+                    rtts: vec![],
+                })
+            }
+        };
+        host.rtts.push(*duration);
+    }
 }
 
 /// Parses the received ICMP message from the buffer.
